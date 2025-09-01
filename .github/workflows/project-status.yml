@@ -1,0 +1,72 @@
+name: Project Status Updates
+on:
+  pull_request:
+    types: [opened, ready_for_review, converted_to_draft, closed]
+  issues:
+    types: [closed]
+jobs:
+  update-status:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update project status
+        uses: actions/github-script@v7
+        env:
+          PROJECT_URL: ${{ vars.PROJECT_URL }}
+          STATUS_FIELD: ${{ vars.PROJECT_STATUS_FIELD || 'Status' }}
+        with:
+          github-token: ${{ secrets.GH_PROJECT_TOKEN }}
+          script: |
+            const projectUrl = process.env.PROJECT_URL
+            if (!projectUrl) {
+              core.warning('PROJECT_URL not set; skipping')
+              return
+            }
+            const parts = projectUrl.split('/')
+            const org = parts[4]
+            const number = parseInt(parts[6], 10)
+            const isPR = !!context.payload.pull_request
+            const nodeId = isPR ? context.payload.pull_request.node_id : context.payload.issue.node_id
+            const statusByEvent = {
+              opened: 'In Progress',
+              ready_for_review: 'In Progress',
+              converted_to_draft: 'In Review (draft)',
+              closed: isPR && context.payload.pull_request.merged ? 'Done' : 'Closed'
+            }
+            const ev = context.payload.action
+            const newStatus = statusByEvent[ev] || null
+            if (!newStatus) return
+
+            const project = await github.graphql(`
+              query($org:String!, $number:Int!) {
+                organization(login:$org) {
+                  projectV2(number:$number) {
+                    id
+                    fields(first:50) { nodes { ... on ProjectV2FieldCommon { id name } } }
+                  }
+                }
+              }`, { org, number })
+
+            const proj = project.organization.projectV2
+            if (!proj) { core.warning('Project not found'); return }
+            const statusField = proj.fields.nodes.find(f => f.name === (process.env.STATUS_FIELD || 'Status'))
+            if (!statusField) { core.warning('Status field not found'); return }
+
+            const addRes = await github.graphql(`
+              mutation($projectId:ID!, $contentId:ID!) {
+                addProjectV2ItemById(input:{projectId:$projectId, contentId:$contentId}) { item { id } }
+              }`, { projectId: proj.id, contentId: nodeId })
+
+            const itemId = addRes.addProjectV2ItemById.item.id
+
+            await github.graphql(`
+              mutation($projectId:ID!, $itemId:ID!, $fieldId:ID!, $value:String!) {
+                updateProjectV2ItemFieldValue(input:{
+                  projectId:$projectId, itemId:$itemId, fieldId:$fieldId,
+                  value:{ text: $value }
+                }) { clientMutationId }
+              }`, {
+                projectId: proj.id,
+                itemId,
+                fieldId: statusField.id,
+                value: newStatus
+              })

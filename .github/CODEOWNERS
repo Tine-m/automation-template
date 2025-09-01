@@ -1,0 +1,4 @@
+# Example ownership rules
+/docs/           @docs-team
+/frontend/       @web-team
+/backend/        @api-team

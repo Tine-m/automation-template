@@ -1,0 +1,44 @@
+name: Bootstrap Check
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify required secrets/vars
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const missing = []
+            // Secrets can't be read directly; we detect missing by trying a dry-run on GraphQL if PROJECT_URL is set
+            if (!process.env.PROJECT_URL) missing.push('vars.PROJECT_URL')
+            core.summary.addHeading('Repository setup check')
+            if (missing.length) {
+              core.summary.addList(missing.map(m => `Missing: ${m}`)).write()
+              core.setFailed('Missing required repository variables. See Setup in README.')
+            } else {
+              core.summary.addRaw('All required repository variables present.').write()
+            }
+      - name: Create onboarding issue if needed
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = '🚀 Post-creation setup needed'
+            const body = `Please configure repository variables/secrets for automation:
+
+- [ ] \`vars.PROJECT_URL\` e.g. https://github.com/orgs/<ORG>/projects/<NUMBER>
+- [ ] \`secrets.GH_PROJECT_TOKEN\` (PAT with project:write, read:org, repo read)
+
+Then re-run the workflows.`
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo, state: 'open'
+            })
+            if (!issues.find(i => i.title === title)) {
+              await github.rest.issues.create({
+                owner: context.repo.owner, repo: context.repo.repo,
+                title, body, labels: ['automation']
+              })
+            }

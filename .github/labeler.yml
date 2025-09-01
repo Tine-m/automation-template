@@ -1,0 +1,13 @@
+frontend:
+  - "web/**"
+  - "ui/**"
+backend:
+  - "service/**"
+  - "api/**"
+database:
+  - "persistence/**"
+devops:
+  - ".github/**"
+  - "infra/**"
+docs:
+  - "docs/**"
